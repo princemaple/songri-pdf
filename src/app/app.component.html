@@ -1,0 +1,391 @@
+<div class="flex h-full flex-col" (drop)="drop($event)" (dragover)="$event.preventDefault()">
+  <header
+    class="flex items-center gap-3 border-0 border-b border-solid border-slate-200 bg-white px-4 py-2"
+  >
+    <img class="h-9 w-9" src="assets/logo.svg" alt="" />
+    <div class="min-w-0">
+      <h1 class="m-0 text-lg leading-tight font-semibold text-slate-900">{{ t().title }}</h1>
+      <p class="m-0 truncate text-xs text-slate-500">{{ t().tagline }}</p>
+    </div>
+    <div class="ml-auto flex shrink-0 items-center gap-3 text-xs">
+      @if (sourceUrl) {
+        <a class="text-slate-500" [href]="sourceUrl">{{ t().source }}</a>
+      }
+      <button
+        type="button"
+        class="cursor-pointer border-0 bg-transparent p-1 text-slate-500 hover:text-slate-900"
+        (click)="toggleLanguage()"
+      >
+        {{ t().language }}
+      </button>
+      <picture>
+        <source media="(min-width: 640px)" srcset="assets/songri-logo.png" />
+        <img class="block h-7" src="assets/songri-mark.png" alt="SONGRI Electric" />
+      </picture>
+    </div>
+  </header>
+
+  <input
+    #file
+    id="file"
+    type="file"
+    accept="application/pdf,.pdf,image/*"
+    multiple
+    hidden
+    (change)="pick(file)"
+  />
+  <input #stamp id="stamp" type="file" accept="image/*" hidden (change)="addPicture(stamp)" />
+
+  @if (!pages().length) {
+    <main class="relative min-h-0 flex-1">
+      <label
+        for="file"
+        class="absolute inset-4 flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 bg-white text-slate-500 hover:border-blue-500 hover:bg-blue-50"
+      >
+        <span class="text-base font-medium text-slate-700">{{ t().pick }}</span>
+        <span class="text-sm">{{ t().drop }}</span>
+      </label>
+    </main>
+  } @else if (edited(); as page) {
+    <main class="flex min-h-0 flex-1 flex-col md:flex-row">
+      <section
+        #stage
+        class="flex min-h-0 min-w-0 flex-1 items-start justify-center overflow-auto bg-slate-200 p-6"
+      >
+        <div
+          class="relative shrink-0"
+          [class.cursor-crosshair]="tool() !== 'select'"
+          [class.touch-none]="tool() === 'cover'"
+          (pointerdown)="press($event)"
+        >
+          <app-page-view
+            [client]="client"
+            [page]="page"
+            [size]="sizeOf(page)"
+            [width]="editWidth()"
+            [editable]="tool() === 'select'"
+            [active]="active()"
+            (picked)="active.set($event)"
+            (changed)="moveMark($event)"
+          />
+          @if (drawn(); as box) {
+            <div
+              class="pointer-events-none absolute border border-dashed border-blue-600 bg-white/80"
+              [style.left.px]="box.x"
+              [style.top.px]="box.y"
+              [style.width.px]="box.width"
+              [style.height.px]="box.height"
+            ></div>
+          }
+        </div>
+      </section>
+      <aside
+        class="box-border flex max-h-[45%] w-full shrink-0 flex-col gap-4 overflow-y-auto border-0 border-solid border-slate-200 bg-white p-4 text-sm text-slate-700 md:max-h-none md:w-72 md:border-l"
+      >
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            class="btn"
+            [attr.aria-label]="t().previous"
+            [disabled]="editedIndex() === 0"
+            (click)="edit(pages()[editedIndex() - 1])"
+          >
+            ‹
+          </button>
+          <span>{{ editedIndex() + 1 }} / {{ pages().length }}</span>
+          <button
+            type="button"
+            class="btn"
+            [attr.aria-label]="t().next"
+            [disabled]="editedIndex() === pages().length - 1"
+            (click)="edit(pages()[editedIndex() + 1])"
+          >
+            ›
+          </button>
+          <button type="button" class="btn ml-auto" [disabled]="!canUndo()" (click)="undo()">
+            {{ t().undo }}
+          </button>
+        </div>
+
+        <div class="flex flex-col gap-2">
+          <button
+            type="button"
+            class="btn"
+            [class.btn-on]="tool() === 'text'"
+            (click)="setTool(tool() === 'text' ? 'select' : 'text')"
+          >
+            {{ t().addText }}
+          </button>
+          <label for="stamp" class="btn text-center">{{ t().addImage }}</label>
+          <button
+            type="button"
+            class="btn"
+            [class.btn-on]="tool() === 'cover'"
+            (click)="setTool(tool() === 'cover' ? 'select' : 'cover')"
+          >
+            {{ t().addCover }}
+          </button>
+          <div class="flex gap-2">
+            <button
+              type="button"
+              class="btn flex-1"
+              [title]="t().left"
+              [attr.aria-label]="t().left"
+              (click)="rotate(3, [page])"
+            >
+              ↺
+            </button>
+            <button
+              type="button"
+              class="btn flex-1"
+              [title]="t().right"
+              [attr.aria-label]="t().right"
+              (click)="rotate(1, [page])"
+            >
+              ↻
+            </button>
+          </div>
+        </div>
+
+        @if (activeMark(); as mark) {
+          <div class="flex flex-col gap-2 border-0 border-t border-solid border-slate-200 pt-4">
+            @if (mark.kind === 'text') {
+              <label class="flex flex-col gap-1">
+                {{ t().content }}
+                <textarea
+                  #content
+                  id="mark-text"
+                  rows="3"
+                  class="field"
+                  [value]="mark.text"
+                  (input)="setText({text: content.value})"
+                ></textarea>
+              </label>
+              <div class="flex gap-4">
+                <label class="flex items-center gap-2">
+                  {{ t().size }}
+                  <input
+                    #size
+                    id="mark-size"
+                    type="number"
+                    min="1"
+                    max="500"
+                    class="field w-16"
+                    [value]="mark.size"
+                    (input)="setSize(size.valueAsNumber)"
+                  />
+                </label>
+                <label class="flex items-center gap-2">
+                  {{ t().color }}
+                  <input
+                    #color
+                    type="color"
+                    class="h-7 w-10 p-0"
+                    [value]="mark.color"
+                    (input)="setText({color: color.value})"
+                  />
+                </label>
+              </div>
+            } @else if (mark.kind === 'cover') {
+              <p class="m-0 rounded-md bg-amber-50 p-3 text-xs text-amber-900">
+                {{ t().coverNote }}
+              </p>
+            }
+            <button type="button" class="btn text-red-700" (click)="removeMark()">
+              {{ t().remove }}
+            </button>
+          </div>
+        } @else {
+          <p class="m-0 text-xs text-slate-500">
+            {{
+              tool() === 'text' ? t().textHint : tool() === 'cover' ? t().coverHint : t().selectHint
+            }}
+          </p>
+        }
+
+        <button type="button" class="btn-main mt-auto" (click)="edit(undefined)">
+          {{ t().done }}
+        </button>
+      </aside>
+    </main>
+  } @else {
+    <main class="flex min-h-0 flex-1 flex-col md:flex-row">
+      <section class="flex min-h-0 min-w-0 flex-1 flex-col bg-slate-100">
+        <div
+          class="flex flex-wrap items-center gap-2 border-0 border-b border-solid border-slate-200 bg-white px-4 py-2 text-sm text-slate-700"
+        >
+          <label for="file" class="btn">{{ t().add }}</label>
+          <button type="button" class="btn" [disabled]="!canUndo()" (click)="undo()">
+            {{ t().undo }}
+          </button>
+          @if (selected().size) {
+            <button type="button" class="btn" (click)="selectNone()">{{ t().selectNone }}</button>
+          } @else {
+            <button type="button" class="btn" (click)="selectAll()">{{ t().selectAll }}</button>
+          }
+          <button
+            type="button"
+            class="btn"
+            [title]="t().left"
+            [attr.aria-label]="t().left"
+            (click)="rotate(3)"
+          >
+            ↺
+          </button>
+          <button
+            type="button"
+            class="btn"
+            [title]="t().right"
+            [attr.aria-label]="t().right"
+            (click)="rotate(1)"
+          >
+            ↻
+          </button>
+          <button
+            type="button"
+            class="btn text-red-700"
+            [disabled]="!selected().size"
+            (click)="removeSelected()"
+          >
+            {{ t().remove }}
+          </button>
+          <button type="button" class="btn ml-auto" (click)="clear()">{{ t().clear }}</button>
+        </div>
+        <div class="min-h-0 flex-1 overflow-y-auto p-4">
+          <div
+            cdkDropList
+            cdkDropListOrientation="mixed"
+            class="flex flex-wrap gap-3"
+            (cdkDropListDropped)="reorder($event)"
+          >
+            @for (page of pages(); track page.id) {
+              <div
+                cdkDrag
+                [cdkDragStartDelay]="{touch: 200, mouse: 0}"
+                class="tile relative box-border flex h-52 w-44 cursor-pointer flex-col items-center justify-between rounded-lg border-2 border-solid p-2 select-none"
+                [class]="
+                  selected().has(page.id)
+                    ? 'border-blue-600 bg-blue-50'
+                    : 'border-transparent bg-white hover:border-slate-300'
+                "
+                role="checkbox"
+                tabindex="0"
+                [attr.aria-checked]="selected().has(page.id)"
+                [attr.aria-label]="nameOf(page)"
+                (click)="click($event, page)"
+                (keydown.space)="$event.preventDefault(); click($any($event), page)"
+                (dblclick)="edit(page)"
+              >
+                <div class="flex h-[152px] items-center">
+                  <app-page-view
+                    [client]="client"
+                    [page]="page"
+                    [size]="sizeOf(page)"
+                    [width]="thumbWidth(page)"
+                  />
+                </div>
+                <div class="flex w-full items-center gap-1 text-xs text-slate-500">
+                  <b class="text-slate-900">{{ $index + 1 }}</b>
+                  <span class="min-w-0 flex-1 truncate" [title]="nameOf(page)">{{
+                    nameOf(page)
+                  }}</span>
+                  <button
+                    type="button"
+                    class="cursor-pointer rounded border-0 bg-slate-100 px-1.5 py-0.5 text-slate-700 hover:bg-blue-600 hover:text-white"
+                    [title]="t().edit"
+                    [attr.aria-label]="t().edit"
+                    (click)="$event.stopPropagation(); edit(page)"
+                  >
+                    ✎
+                  </button>
+                </div>
+              </div>
+            }
+          </div>
+          <p class="mt-4 mb-0 text-xs text-slate-500">{{ t().hint }}</p>
+        </div>
+      </section>
+
+      <aside
+        class="box-border flex max-h-[45%] w-full shrink-0 flex-col gap-5 overflow-y-auto border-0 border-solid border-slate-200 bg-white p-4 text-sm text-slate-700 md:max-h-none md:w-72 md:border-l"
+      >
+        <div class="flex flex-col gap-2">
+          <p class="m-0 font-semibold text-slate-900">
+            {{ selected().size ? t().scopeSome(scope().length) : t().scopeAll(scope().length) }}
+          </p>
+          <button type="button" class="btn-main" [disabled]="busy()" (click)="downloadPdf()">
+            {{ t().downloadPdf }}
+          </button>
+        </div>
+
+        <fieldset class="m-0 flex flex-col gap-2 border-0 p-0">
+          <legend class="mb-2 p-0 font-semibold text-slate-900">{{ t().split }}</legend>
+          <label class="flex items-center gap-2">
+            {{ t().splitEvery }}
+            <input
+              #every
+              id="every"
+              type="number"
+              min="1"
+              class="field w-16"
+              [value]="splitEvery()"
+              (change)="setSplit(every.valueAsNumber); every.value = '' + splitEvery()"
+            />
+            {{ t().splitPages }}
+          </label>
+          <button type="button" class="btn" [disabled]="busy()" (click)="split()">
+            {{ t().splitGo }}
+          </button>
+        </fieldset>
+
+        <fieldset class="m-0 flex flex-col gap-2 border-0 p-0">
+          <legend class="mb-2 p-0 font-semibold text-slate-900">{{ t().convert }}</legend>
+          <div class="flex gap-2">
+            <select
+              #type
+              class="field flex-1"
+              aria-label="Format"
+              (change)="format.set($any(type.value))"
+            >
+              <option value="jpg" [selected]="format() === 'jpg'">JPG</option>
+              <option value="png" [selected]="format() === 'png'">PNG</option>
+            </select>
+            <select #dots class="field flex-1" aria-label="DPI" (change)="dpi.set(+dots.value)">
+              @for (value of [72, 150, 300]; track value) {
+                <option [value]="value" [selected]="dpi() === value">{{ value }} DPI</option>
+              }
+            </select>
+          </div>
+          <button type="button" class="btn" [disabled]="busy()" (click)="exportPictures()">
+            {{ t().convertGo }}
+          </button>
+        </fieldset>
+
+        <fieldset class="m-0 flex flex-col gap-2 border-0 p-0">
+          <legend class="mb-2 p-0 font-semibold text-slate-900">{{ t().extract }}</legend>
+          <button type="button" class="btn" [disabled]="busy()" (click)="extractText()">
+            {{ t().text }}
+          </button>
+          <button type="button" class="btn" [disabled]="busy()" (click)="extractImages()">
+            {{ t().images }}
+          </button>
+        </fieldset>
+      </aside>
+    </main>
+  }
+
+  @if (busy()) {
+    <div class="pointer-events-none fixed inset-x-0 top-20 flex justify-center">
+      <span
+        class="h-8 w-8 animate-spin rounded-full border-4 border-solid border-slate-200 border-t-blue-600"
+      ></span>
+    </div>
+  }
+  <div class="pointer-events-none fixed inset-x-0 bottom-6 flex justify-center px-4" role="status">
+    @if (notice(); as message) {
+      <span class="rounded-full bg-slate-900 px-4 py-2 text-sm text-white shadow-lg">{{
+        message
+      }}</span>
+    }
+  </div>
+</div>
