@@ -1,4 +1,4 @@
-import type {OutputFile, PageSize, PageSpec, Request} from './model';
+import type {Line, OutputFile, PageSize, PageSpec, Removal, Request} from './model';
 
 interface Pending {
   resolve(value: unknown): void;
@@ -28,8 +28,18 @@ export class Client {
     return this.send({type: 'open', source, data, image, password});
   }
 
-  render(source: number, index: number, turns: number, scale: number): Promise<ImageBitmap> {
-    return this.send({type: 'render', source, index, turns, scale});
+  lines(source: number, index: number): Promise<Line[]> {
+    return this.send({type: 'lines', source, index});
+  }
+
+  render(
+    source: number,
+    index: number,
+    turns: number,
+    scale: number,
+    without: Removal[],
+  ): Promise<ImageBitmap> {
+    return this.send({type: 'render', source, index, turns, scale, without});
   }
 
   pdf(groups: PageSpec[][]): Promise<OutputFile[]> {

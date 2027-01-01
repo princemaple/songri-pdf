@@ -1,6 +1,6 @@
 # PDF tools
 
-Merge, split, reorder, rotate and extract PDF pages, add text and stamps, cover parts of a page, and export text or images. Everything runs in the browser; files are never uploaded.
+Merge, split, reorder, rotate and extract PDF pages, edit text, add text and stamps, cover parts of a page, and export text or images. Everything runs in the browser; files are never uploaded.
 
 ```sh
 bun install

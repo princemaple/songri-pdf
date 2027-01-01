@@ -2,7 +2,7 @@ import {beforeEach, expect, test} from 'bun:test';
 import * as mupdf from 'mupdf';
 
 import {Engine} from './engine';
-import type {Mark, PageSpec} from './model';
+import type {Box, Mark, PageSpec} from './model';
 
 /** Uncompressed, so that a test can look for text in the bytes. */
 function sample(texts: string[], rotate: 0 | 90 | 180 | 270 = 0): Uint8Array {
@@ -16,6 +16,8 @@ function sample(texts: string[], rotate: 0 | 90 | 180 | 270 = 0): Uint8Array {
   }
   return doc.saveToBuffer('').asUint8Array().slice();
 }
+
+const PLAIN = {family: 'sans', bold: false, italic: false, stretch: 1} as const;
 
 const page = (source: number, index: number, turns = 0, marks: Mark[] = []): PageSpec => ({
   source,
@@ -130,6 +132,7 @@ for (const rotate of [0, 90, 180, 270] as const)
         text: 'H',
         size: 100,
         color: '#000000',
+        ...PLAIN,
       };
       const [x0, y0, x1, y1] = inkBox(engine.pdf([page(3, 0, turns, [mark])]));
       expect(x0).toBeWithin(100, 115);
@@ -148,6 +151,7 @@ test('writes Chinese text that can be read back', () => {
     text: '单价 12.50 元\nOK',
     size: 14,
     color: '#cc0000',
+    ...PLAIN,
   };
   const data = engine.pdf([page(2, 0, 0, [mark])]);
   const text = textOf(data)[0].replace(/\s+/g, '');
@@ -194,4 +198,98 @@ test('exports pictures and text of the pages', () => {
   const image = new mupdf.Image(file.data);
   expect([image.getWidth(), image.getHeight()]).toEqual([1600, 1200]);
   expect(engine.text([page(1, 1), page(2, 0)])).toBe('bravo\n\ndelta');
+});
+
+/** Two pages with tight lines on a yellow bar, and a shared letterhead. */
+function quote(rotate: 0 | 90 | 180 | 270 = 0): Uint8Array {
+  const doc = new mupdf.PDFDocument();
+  const fonts = {
+    F: doc.addSimpleFont(new mupdf.Font('Helvetica')),
+    B: doc.addSimpleFont(new mupdf.Font('Times-Bold')),
+  };
+  const head = doc.addStream('BT /F 12 Tf 50 750 Td (letterhead) Tj ET', {
+    Type: doc.newName('XObject'),
+    Subtype: doc.newName('Form'),
+    BBox: [0, 0, 600, 800],
+    Resources: {Font: fonts},
+  });
+  const resources = doc.addObject({Font: fonts, XObject: {X: head}});
+  const content = `1 1 0 rg 40 660 400 60 re f 0 g
+    BT /F 12 Tf 11 TL 50 700 Td (above) Tj T* (price) Tj 200 0 Td 1 0 0 rg /B 12 Tf (10.00) Tj
+    0 g /F 12 Tf -200 -11 Td (below) Tj ET /X Do`;
+  for (let i = 0; i < 2; i++)
+    doc.insertPage(-1, doc.addPage([0, 0, 600, 800], rotate, resources, content));
+  return doc.saveToBuffer('').asUint8Array().slice();
+}
+const replace = (text: string, by: string, id = 1): Mark => {
+  const {box, ...line} = engine.lines(3, 0).find(line => line.text === text)!;
+  return {...line, id, kind: 'text', text: by, replaces: box};
+};
+
+test('finds text piece by piece, with its style', () => {
+  engine.open(3, quote(), false);
+  const lines = engine.lines(3, 0);
+  expect(lines.map(line => line.text).sort()).toEqual([
+    '10.00',
+    'above',
+    'below',
+    'letterhead',
+    'price',
+  ]);
+  const price = lines.find(line => line.text === '10.00')!;
+  expect(price).toMatchObject({family: 'serif', bold: true, color: '#ff0000', size: 12, x: 250});
+  expect(price.stretch).toBeCloseTo(1, 1);
+});
+
+for (const rotate of [0, 90, 180, 270] as const)
+  test(`replaces one piece of text and nothing else: page rotated ${rotate}`, () => {
+    engine.open(3, quote(rotate), false);
+    const marks = [replace('10.00', '12.50'), replace('letterhead', '松日', 2)];
+    const data = engine.pdf([page(3, 0, 0, marks), page(3, 1)]);
+    const [first, second] = textOf(data).map(text => text.split(/\s+/).sort());
+    expect(first).toEqual(['12.50', 'above', 'below', 'price', '松日']);
+    expect(second).toEqual(['10.00', 'above', 'below', 'letterhead', 'price']);
+    engine.open(4, data, false);
+    const [before, after] = [
+      engine.lines(3, 0).find(line => line.text === '10.00')!,
+      engine.lines(4, 0).find(line => line.text === '12.50')!,
+    ];
+    expect(after.turns).toBe(before.turns);
+    expect(after.x).toBeCloseTo(before.x, 1);
+    expect(after.y).toBeCloseTo(before.y, 1);
+    expect(after).toMatchObject({family: 'serif', bold: true, color: '#ff0000'});
+  });
+
+test('keeps the background and the form fields when text is replaced', () => {
+  const doc = reopen(quote());
+  const note = doc.loadPage(0).createAnnotation('FreeText');
+  note.setRect([100, 300, 300, 340]);
+  note.setContents('note');
+  note.update();
+  const pending = doc.loadPage(0).createAnnotation('Redact');
+  pending.setRect([45, 90, 100, 100]);
+  engine.open(3, doc.saveToBuffer('').asUint8Array().slice(), false);
+  const mark = replace('price', '');
+  const data = engine.pdf([page(3, 0, 0, [mark])]);
+  const result = reopen(data).loadPage(0);
+  expect(
+    result
+      .getAnnotations()
+      .map(annotation => annotation.getType())
+      .sort(),
+  ).toEqual(['FreeText', 'Redact']);
+  expect(textOf(data)[0]).toContain('above');
+  const pixmap = engine.render(3, 0, 0, 1, [{turns: 0, box: (mark as {replaces: Box}).replaces}]);
+  const at = (111 - 4) * pixmap.getStride() + 60 * 4;
+  expect(Array.from(pixmap.getPixels().subarray(at, at + 3))).toEqual([255, 255, 0]);
+});
+
+test('does not offer the invisible text of a scan', () => {
+  const doc = reopen(sample(['x']));
+  const fonts = {F: doc.addSimpleFont(new mupdf.Font('Helvetica'))};
+  const contents = 'BT /F 12 Tf 3 Tr 50 700 Td (recognised) Tj ET';
+  doc.insertPage(0, doc.addPage([0, 0, 600, 800], 0, doc.addObject({Font: fonts}), contents));
+  engine.open(3, doc.saveToBuffer('').asUint8Array().slice(), false);
+  expect(engine.lines(3, 0)).toEqual([]);
+  expect(engine.lines(3, 1).map(line => line.text)).toEqual(['x']);
 });

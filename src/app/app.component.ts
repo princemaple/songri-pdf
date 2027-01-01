@@ -8,13 +8,14 @@ import {
   effect,
   inject,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 
 import {download, readPicture, textFile} from './files';
 import {type MarkChange, PageView, turned} from './page-view';
 import {Client} from './pdf/client';
-import type {Mark, OutputFile, PageSize, PageSpec} from './pdf/model';
+import type {Box, Line, Mark, OutputFile, PageSize, PageSpec, TextStyle} from './pdf/model';
 import {STRINGS, readLanguage, saveLanguage} from './strings';
 
 /** Shown in the footer once the repository is public. The AGPL asks for it on a public site. */
@@ -23,8 +24,7 @@ const SOURCE_URL = '';
 interface Item extends PageSpec {
   id: number;
 }
-type Tool = 'select' | 'text' | 'cover';
-type Box = {x: number; y: number; width: number; height: number};
+type Tool = 'select' | 'edit' | 'text' | 'cover';
 
 @Component({
   selector: 'app-root',
@@ -63,6 +63,21 @@ export class AppComponent {
   readonly editing = signal<number | undefined>(undefined);
   readonly tool = signal<Tool>('select');
   readonly active = signal<number | undefined>(undefined);
+  readonly families = ['sans', 'serif', 'mono'] as const;
+  /** The text of the page being edited, once it is read. */
+  private readonly text = signal<{source: number; index: number; lines: Line[]} | undefined>(
+    undefined,
+  );
+  /** What is left to edit: text that was replaced is a mark now. */
+  readonly lines = computed<Line[] | undefined>(() => {
+    const page = this.edited();
+    const text = this.text();
+    if (!page || text?.source !== page.source || text.index !== page.index) return undefined;
+    const replaced = new Set(
+      page.marks.map(mark => (mark.kind === 'text' ? mark.replaces : undefined)),
+    );
+    return text.lines.filter(line => !replaced.has(line.box));
+  });
   readonly drawn = signal<Box | undefined>(undefined);
   private readonly stageSize = signal({width: 0, height: 0});
   private readonly stage = viewChild<ElementRef<HTMLElement>>('stage');
@@ -99,6 +114,14 @@ export class AppComponent {
       document.title = this.t().title;
     });
     effect(() => this.stage() && this.measure());
+    effect(() => {
+      const page = this.edited();
+      if (!page || this.tool() !== 'edit' || untracked(this.lines)) return;
+      const {source, index} = page;
+      void this.work(async () => {
+        this.text.set({source, index, lines: await this.client.lines(source, index)});
+      });
+    });
   }
 
   measure() {
@@ -358,6 +381,7 @@ export class AppComponent {
       return {x: (clientX - left) / scale, y: (clientY - top) / scale};
     };
     const start = at(event);
+    if (this.tool() === 'edit') return;
     if (this.tool() === 'select') {
       this.active.set(undefined);
     } else if (this.tool() === 'text') {
@@ -371,10 +395,12 @@ export class AppComponent {
         text: this.t().sample,
         size,
         color: '#000000',
+        family: 'sans',
+        bold: false,
+        italic: false,
+        stretch: 1,
       });
-      afterNextRender(() => document.querySelector<HTMLTextAreaElement>('#mark-text')?.select(), {
-        injector: this.injector,
-      });
+      this.focusText();
     } else {
       target.setPointerCapture(event.pointerId);
       const move = (moved: PointerEvent) => {
@@ -431,9 +457,19 @@ export class AppComponent {
     });
   }
 
-  private addMark(mark: DistributiveOmit<Mark, 'id' | 'turns'>) {
+  replaceLine({box, ...line}: Line) {
+    this.addMark({kind: 'text', ...line, replaces: box}, line.turns);
+    this.focusText();
+  }
+
+  private focusText() {
+    afterNextRender(() => document.querySelector<HTMLTextAreaElement>('#mark-text')?.select(), {
+      injector: this.injector,
+    });
+  }
+
+  private addMark(mark: DistributiveOmit<Mark, 'id' | 'turns'>, turns = this.edited()!.turns) {
     const id = ++this.lastId;
-    const turns = this.edited()!.turns;
     this.changeMarks(marks => [...marks, {...mark, id, turns} as Mark]);
     this.tool.set('select');
     this.active.set(id);
@@ -443,7 +479,7 @@ export class AppComponent {
     this.patchMark(id, patch, `gesture-${gesture}`);
   }
 
-  setText(patch: {text?: string; size?: number; color?: string}) {
+  setText(patch: Partial<TextStyle> & {text?: string}) {
     const id = this.active()!;
     this.patchMark(id, patch, `${Object.keys(patch)}-${id}`);
   }

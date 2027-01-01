@@ -1,13 +1,18 @@
 import type * as Mupdf from 'mupdf';
 
 import {turnMatrix} from './geometry';
+import {readLines, isScan} from './lines';
 import {
   BASELINE,
   LINE_HEIGHT,
+  type Line,
   type Mark,
   type OutputFile,
   type PageSize,
   type PageSpec,
+  type Removal,
+  type TextStyle,
+  removals,
 } from './model';
 
 type Matrix = Mupdf.Matrix;
@@ -20,17 +25,14 @@ interface Source {
   baked?: Mupdf.PDFDocument;
 }
 
-interface Fonts {
-  latin: [Mupdf.Font, Mupdf.PDFObject];
-  cjk: [Mupdf.Font, Mupdf.PDFObject];
-}
-
+const CJK = 'zh-Hans';
 const A4 = [595, 842] as const;
 const SAVE_OPTIONS = 'garbage=compact,compress,encrypt=none';
 
 /** Everything that needs MuPDF. Runs in the worker, and in the tests. */
 export class Engine {
   private readonly sources = new Map<number, Source>();
+  private readonly fonts = new Map<string, Mupdf.Font>();
 
   constructor(private readonly mupdf: typeof Mupdf) {}
 
@@ -46,8 +48,18 @@ export class Engine {
     });
   }
 
-  render(id: number, index: number, turns: number, scale: number): Mupdf.Pixmap {
-    const page = this.sources.get(id)!.doc.loadPage(index);
+  render(
+    id: number,
+    index: number,
+    turns: number,
+    scale: number,
+    without: Removal[] = [],
+  ): Mupdf.Pixmap {
+    const copy = without.length
+      ? this.merge([{source: id, index, turns: 0, marks: []}])
+      : undefined;
+    const page = copy ? copy.loadPage(0) : this.sources.get(id)!.doc.loadPage(index);
+    this.removeText(page as Mupdf.PDFPage, without);
     const turn = turnMatrix(page.getBounds(), turns);
     const pixmap = page.toPixmap(
       this.mupdf.Matrix.concat(turn, [scale, 0, 0, scale, 0, 0]),
@@ -55,7 +67,39 @@ export class Engine {
       true,
     );
     page.destroy();
+    copy?.destroy();
     return pixmap;
+  }
+
+  /** The text of a page that can be edited. Comments and form fields are left out. */
+  lines(id: number, index: number): Line[] {
+    const page = this.sources.get(id)!.doc.loadPage(index);
+    const bounds = page.getBounds();
+    const list = page.toDisplayList(false);
+    page.destroy();
+    const text = list.toStructuredText('preserve-whitespace');
+    const lines = isScan(this.mupdf, list) ? [] : readLines(text, bounds);
+    text.destroy();
+    list.destroy();
+    for (const line of lines) {
+      const width = this.widthOf(line);
+      if (width) line.stretch = Math.min(1.4, Math.max(0.6, line.box.width / width));
+    }
+    return lines;
+  }
+
+  private widthOf(line: Line): number {
+    const latin = this.font(latinName(line));
+    const cjk = this.font(CJK);
+    let width = 0;
+    for (const char of line.text) width += glyphOf(char, latin, cjk).advance;
+    return width * line.size;
+  }
+
+  private font(name: string): Mupdf.Font {
+    let font = this.fonts.get(name);
+    if (!font) this.fonts.set(name, (font = new this.mupdf.Font(name)));
+    return font;
   }
 
   pdf(pages: PageSpec[]): Uint8Array {
@@ -133,11 +177,11 @@ export class Engine {
     // Pages of one file keep their links, comments, form fields and bookmarks. Covering needs the
     // comments and fields drawn into the page, so that what is under the cover goes too.
     const doc = single && !covered ? this.pick(pages) : this.merge(pages);
-    let fonts: Fonts | undefined;
+    const fonts = new Map<Mupdf.Font, Mupdf.PDFObject>();
     pages.forEach((spec, index) => {
       if (!spec.marks.length && !spec.turns) return;
       const page = doc.loadPage(index);
-      if (spec.marks.length) this.draw(doc, page, spec.marks, () => (fonts ??= this.fonts(doc)));
+      if (spec.marks.length) this.draw(doc, page, spec.marks, fonts);
       if (spec.turns) {
         const object = page.getObject();
         const own = object.getInheritable('Rotate');
@@ -146,7 +190,7 @@ export class Engine {
       }
       page.destroy();
     });
-    if (fonts) doc.subsetFonts();
+    if (fonts.size) doc.subsetFonts();
     return doc;
   }
 
@@ -230,27 +274,50 @@ export class Engine {
     return data;
   }
 
-  private fonts(doc: Mupdf.PDFDocument): Fonts {
-    const add = (name: string): [Mupdf.Font, Mupdf.PDFObject] => {
-      const font = new this.mupdf.Font(name);
-      return [font, doc.addFont(font)];
-    };
-    return {latin: add('Helvetica'), cjk: add('zh-Hans')};
+  /** Takes text out of the file and leaves what is behind it, such as colours and table lines. */
+  private removeText(page: Mupdf.PDFPage, removals: Removal[]) {
+    for (const {turns, box} of removals) {
+      // Everything the box touches goes, and the lines above and below often reach into it.
+      const x = Math.min(box.width / 4, box.height / 10);
+      const middle = box.y + box.height / 2;
+      const strip: Mupdf.Rect = [
+        box.x + x,
+        middle - box.height * 0.1,
+        box.x + box.width - x,
+        middle + box.height * 0.1,
+      ];
+      this.redact(page, strip, turns, [0, 0, 0]);
+    }
   }
 
-  private draw(doc: Mupdf.PDFDocument, page: Mupdf.PDFPage, marks: Mark[], fonts: () => Fonts) {
+  /** Applies only its own redaction: the file may have some that its author has not applied yet. */
+  private redact(
+    page: Mupdf.PDFPage,
+    box: Mupdf.Rect,
+    turns: number,
+    [images, lines, text]: [number, number, number],
+  ) {
+    const annotation = page.createAnnotation('Redact');
+    const toPage = this.mupdf.Matrix.invert(turnMatrix(page.getBounds(), turns));
+    annotation.setRect(transformRect(box, toPage));
+    annotation.applyRedaction(0, images, lines, text);
+  }
+
+  private draw(
+    doc: Mupdf.PDFDocument,
+    page: Mupdf.PDFPage,
+    marks: Mark[],
+    fonts: Map<Mupdf.Font, Mupdf.PDFObject>,
+  ) {
     const {Matrix} = this.mupdf;
     const bounds = page.getBounds();
     const toPage = (mark: Mark) => Matrix.invert(turnMatrix(bounds, mark.turns));
 
+    this.removeText(page, removals(marks));
     const covers = marks.filter(mark => mark.kind === 'cover');
-    if (covers.length) {
-      for (const mark of covers) {
-        const box: Mupdf.Rect = [mark.x, mark.y, mark.x + mark.width, mark.y + mark.height];
-        page.createAnnotation('Redact').setRect(transformRect(box, toPage(mark)));
-      }
+    for (const {x, y, width, height, turns} of covers) {
       // Takes the text, pixels and lines out of the file, not only out of sight.
-      page.applyRedactions(false, 2, 1, 0);
+      this.redact(page, [x, y, x + width, y + height], turns, [2, 1, 0]);
     }
 
     const resources = doc.newDictionary();
@@ -269,10 +336,13 @@ export class Engine {
         image.destroy();
         content += `${nums(mark.width, 0, 0, -mark.height, mark.x, mark.y + mark.height)} cm /Im${mark.id} Do\n`;
       } else {
-        const {latin, cjk} = fonts();
-        fontDict.put('FL', latin[1]);
-        fontDict.put('FC', cjk[1]);
-        content += textOperators(mark, latin[0], cjk[0]);
+        content += textOperators(mark, this.font(latinName(mark)), this.font(CJK), font => {
+          let object = fonts.get(font);
+          if (!object) fonts.set(font, (object = doc.addFont(font)));
+          const name = `F${font.pointer}`;
+          fontDict.put(name, object);
+          return name;
+        });
       }
       content += 'Q\n';
     }
@@ -311,26 +381,46 @@ export class Engine {
   }
 }
 
-function textOperators(mark: Mark & {kind: 'text'}, latin: Mupdf.Font, cjk: Mupdf.Font): string {
-  const [r, g, b] = [1, 3, 5].map(at => parseInt(mark.color.slice(at, at + 2), 16) / 255);
-  let content = `BT ${nums(r, g, b)} rg\n`;
+function textOperators(
+  mark: Mark & {kind: 'text'},
+  latin: Mupdf.Font,
+  cjk: Mupdf.Font,
+  use: (font: Mupdf.Font) => string,
+): string {
+  const color = nums(...[1, 3, 5].map(at => parseInt(mark.color.slice(at, at + 2), 16) / 255));
+  let content = `BT ${color} rg ${color} RG ${nums(mark.size * 0.03)} w\n`;
   mark.text.split('\n').forEach((line, row) => {
     let x = mark.x;
     const y = mark.y + (row * LINE_HEIGHT + BASELINE) * mark.size;
     for (const char of line) {
-      const code = char.codePointAt(0)!;
-      let [name, font] = ['FL', latin];
-      let glyph = latin.encodeCharacter(code);
-      if (!glyph) {
-        [name, font] = ['FC', cjk];
-        glyph = cjk.encodeCharacter(code);
-      }
+      const {font, glyph, advance} = glyphOf(char, latin, cjk);
       const hex = glyph.toString(16).padStart(4, '0');
-      content += `/${name} ${nums(mark.size)} Tf ${nums(1, 0, 0, -1, x, y)} Tm <${hex}> Tj\n`;
-      x += font.advanceGlyph(glyph) * mark.size;
+      // There is no bold Chinese font here, so its outline is drawn too.
+      const mode = mark.bold && font === cjk ? 2 : 0;
+      const matrix = nums(mark.stretch, 0, mark.italic && font === cjk ? 0.2 : 0, -1, x, y);
+      content += `/${use(font)} ${nums(mark.size)} Tf ${mode} Tr ${matrix} Tm <${hex}> Tj\n`;
+      x += advance * mark.size * mark.stretch;
     }
   });
   return content + 'ET\n';
+}
+
+function glyphOf(char: string, latin: Mupdf.Font, cjk: Mupdf.Font) {
+  const code = char.codePointAt(0)!;
+  const own = latin.encodeCharacter(code);
+  const font = own ? latin : cjk;
+  const glyph = own || cjk.encodeCharacter(code);
+  return {font, glyph, advance: font.advanceGlyph(glyph)};
+}
+
+function latinName({family, bold, italic}: TextStyle): string {
+  const [name, plain, slanted] = {
+    sans: ['Helvetica', '', 'Oblique'],
+    serif: ['Times', 'Roman', 'Italic'],
+    mono: ['Courier', '', 'Oblique'],
+  }[family];
+  const style = (bold ? 'Bold' : '') + (italic ? slanted : '') || plain;
+  return style ? `${name}-${style}` : name;
 }
 
 function transformRect([x0, y0, x1, y1]: Mupdf.Rect, [a, b, c, d, e, f]: Matrix): Mupdf.Rect {

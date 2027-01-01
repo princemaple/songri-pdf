@@ -28,8 +28,11 @@ async function handle(
   switch (request.type) {
     case 'open':
       return {result: engine.open(request.source, request.data, request.image, request.password)};
+    case 'lines':
+      return {result: engine.lines(request.source, request.index)};
     case 'render': {
-      const pixmap = engine.render(request.source, request.index, request.turns, request.scale);
+      const {source, index, turns, scale, without} = request;
+      const pixmap = engine.render(source, index, turns, scale, without);
       const pixels = new Uint8ClampedArray(pixmap.getPixels());
       const [width, height] = [pixmap.getWidth(), pixmap.getHeight()];
       pixmap.destroy();

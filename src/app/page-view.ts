@@ -13,7 +13,15 @@ import {
 
 import type {Client} from './pdf/client';
 import {turnMatrix} from './pdf/geometry';
-import {LINE_HEIGHT, type Mark, type PageSize, type PageSpec} from './pdf/model';
+import {
+  LINE_HEIGHT,
+  type Line,
+  type Mark,
+  type PageSize,
+  type PageSpec,
+  type TextStyle,
+  removals,
+} from './pdf/model';
 
 export interface MarkChange {
   id: number;
@@ -23,6 +31,12 @@ export interface MarkChange {
 }
 
 let gestures = 0;
+
+const FONTS: Record<TextStyle['family'], string> = {
+  sans: "Helvetica, Arial, 'Liberation Sans', sans-serif",
+  serif: "Times, 'Times New Roman', 'Liberation Serif', serif",
+  mono: "Courier, 'Courier New', 'Liberation Mono', monospace",
+};
 
 /** A page with the marks on it, as wide as asked. Only drawn while near the screen. */
 @Component({
@@ -58,16 +72,18 @@ let gestures = 0;
             @switch (mark.kind) {
               @case ('text') {
                 <div
-                  class="whitespace-pre"
-                  style="font-family: Helvetica, Arial, 'Liberation Sans', sans-serif"
+                  class="origin-top-left whitespace-pre"
+                  [style.font-family]="fonts[mark.family]"
+                  [style.font-weight]="mark.bold ? 700 : 400"
+                  [style.font-style]="mark.italic ? 'italic' : 'normal'"
+                  [style.transform]="'scaleX(' + mark.stretch + ')'"
                   [style.font-size.px]="mark.size"
                   [style.line-height]="lineHeight"
                   [style.min-height.px]="mark.size * lineHeight"
                   [style.min-width.px]="mark.size / 2"
                   [style.color]="mark.color"
-                >
-                  {{ mark.text }}
-                </div>
+                  [textContent]="mark.text"
+                ></div>
               }
               @case ('image') {
                 <img class="block h-full w-full" draggable="false" [src]="mark.url" alt="" />
@@ -86,6 +102,21 @@ let gestures = 0;
           </div>
         </div>
       }
+      @for (line of lines(); track $index) {
+        <div class="absolute top-0 left-0 h-0 w-0 origin-top-left" [style.transform]="turn(line)">
+          <button
+            type="button"
+            class="absolute box-border cursor-text border-0 bg-blue-500/10 p-0 outline-blue-500 hover:bg-blue-500/30 hover:outline-solid"
+            [style.outline-width.px]="1 / scale()"
+            [style.left.px]="line.box.x"
+            [style.top.px]="line.box.y"
+            [style.width.px]="line.box.width"
+            [style.height.px]="line.box.height"
+            [attr.aria-label]="line.text"
+            (click)="chosen.emit(line)"
+          ></button>
+        </div>
+      }
     </div>
   `,
 })
@@ -97,10 +128,14 @@ export class PageView {
   readonly width = input.required<number>();
   readonly editable = input(false);
   readonly active = input<number>();
+  /** Text of the page to offer for editing. */
+  readonly lines = input<Line[]>([]);
+  readonly chosen = output<Line>();
   readonly picked = output<number>();
   readonly changed = output<MarkChange>();
 
   readonly lineHeight = LINE_HEIGHT;
+  readonly fonts = FONTS;
   readonly view = computed(() => turned(this.size(), this.page().turns));
   readonly scale = computed(() => this.width() / this.view().width);
   /** Covers go below the rest, as in the exported file. */
@@ -113,9 +148,9 @@ export class PageView {
   private readonly visible = signal(false);
   private readonly picture = computed(
     () => {
-      const {source, index, turns} = this.page();
+      const {source, index, turns, marks} = this.page();
       const scale = this.scale() * Math.min(devicePixelRatio, 2);
-      return {source, index, turns, scale};
+      return {source, index, turns, scale, without: removals(marks)};
     },
     {equal: (a, b) => JSON.stringify(a) === JSON.stringify(b)},
   );
@@ -130,12 +165,12 @@ export class PageView {
 
     effect(onCleanup => {
       if (!this.visible()) return;
-      const {source, index, turns, scale} = this.picture();
+      const {source, index, turns, scale, without} = this.picture();
       const canvas = this.canvas().nativeElement;
       let stale = false;
       onCleanup(() => (stale = true));
       this.client()
-        .render(source, index, turns, scale)
+        .render(source, index, turns, scale, without)
         .then(
           bitmap => {
             if (stale) return bitmap.close();
@@ -147,7 +182,7 @@ export class PageView {
     });
   }
 
-  turn(mark: Mark): string {
+  turn(mark: {turns: number}): string {
     return `matrix(${this.matrix(mark).join()})`;
   }
 
@@ -176,7 +211,7 @@ export class PageView {
     target.addEventListener('pointercancel', stop);
   }
 
-  private matrix(mark: Mark) {
+  private matrix(mark: {turns: number}) {
     const {width, height} = turned(this.size(), mark.turns);
     return turnMatrix([0, 0, width, height], (this.page().turns - mark.turns + 4) % 4);
   }

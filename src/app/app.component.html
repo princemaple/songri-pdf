@@ -65,6 +65,8 @@
             [width]="editWidth()"
             [editable]="tool() === 'select'"
             [active]="active()"
+            [lines]="tool() === 'edit' ? (lines() ?? []) : []"
+            (chosen)="replaceLine($event)"
             (picked)="active.set($event)"
             (changed)="moveMark($event)"
           />
@@ -108,6 +110,14 @@
         </div>
 
         <div class="flex flex-col gap-2">
+          <button
+            type="button"
+            class="btn"
+            [class.btn-on]="tool() === 'edit'"
+            (click)="setTool(tool() === 'edit' ? 'select' : 'edit')"
+          >
+            {{ t().editText }}
+          </button>
           <button
             type="button"
             class="btn"
@@ -186,19 +196,60 @@
                   />
                 </label>
               </div>
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <select
+                  #family
+                  class="field"
+                  [attr.aria-label]="t().font"
+                  (change)="setText({family: $any(family.value)})"
+                >
+                  @for (name of families; track name) {
+                    <option [value]="name" [selected]="mark.family === name">
+                      {{ t()[name] }}
+                    </option>
+                  }
+                </select>
+                <label class="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    [checked]="mark.bold"
+                    (change)="setText({bold: !mark.bold})"
+                  />
+                  {{ t().bold }}
+                </label>
+                <label class="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    [checked]="mark.italic"
+                    (change)="setText({italic: !mark.italic})"
+                  />
+                  {{ t().italic }}
+                </label>
+              </div>
+              @if (mark.replaces) {
+                <p class="m-0 text-xs text-slate-500">{{ t().replaceNote }}</p>
+              }
             } @else if (mark.kind === 'cover') {
               <p class="m-0 rounded-md bg-amber-50 p-3 text-xs text-amber-900">
                 {{ t().coverNote }}
               </p>
             }
             <button type="button" class="btn text-red-700" (click)="removeMark()">
-              {{ t().remove }}
+              {{ mark.kind === 'text' && mark.replaces ? t().restore : t().remove }}
             </button>
           </div>
         } @else {
           <p class="m-0 text-xs text-slate-500">
             {{
-              tool() === 'text' ? t().textHint : tool() === 'cover' ? t().coverHint : t().selectHint
+              tool() === 'edit'
+                ? lines()?.length === 0
+                  ? t().noLines
+                  : t().editHint
+                : tool() === 'text'
+                  ? t().textHint
+                  : tool() === 'cover'
+                    ? t().coverHint
+                    : t().selectHint
             }}
           </p>
         }
