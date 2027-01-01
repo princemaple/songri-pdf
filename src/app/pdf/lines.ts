@@ -3,11 +3,11 @@ import type * as Mupdf from 'mupdf';
 import {type Matrix, turnMatrix} from './geometry';
 import {BASELINE, type Line, type TextStyle} from './model';
 
-interface Char {
+export interface Char {
   char: string;
   origin: Mupdf.Point;
   quad: Mupdf.Quad;
-  style: Omit<TextStyle, 'stretch'>;
+  style: Omit<TextStyle, 'stretch'> & {font: string};
 }
 
 const LIGATURES: Record<string, string> = {ﬀ: 'ff', ﬁ: 'fi', ﬂ: 'fl', ﬃ: 'ffi', ﬄ: 'ffl'};
@@ -27,17 +27,17 @@ export function isScan(mupdf: typeof Mupdf, list: Mupdf.DisplayList): boolean {
   return hidden > 0 && !shown;
 }
 
-/** Pieces of text in one style. Table cells and labels on one line come apart. */
-export function readLines(text: Mupdf.StructuredText, bounds: Mupdf.Rect): Line[] {
-  const lines: Line[] = [];
+/** Goes through the lines of a page, with the quarter turns that make each upright, or -1. */
+export function readChars(
+  text: Mupdf.StructuredText,
+  bounds: Mupdf.Rect,
+  use: (chars: Char[], turns: number) => void,
+) {
   let turns = -1;
   let chars: Char[] = [];
-  const flush = () => {
-    if (turns >= 0) lines.push(...toLine(chars, turns, turnMatrix(bounds, turns)));
-    chars = [];
-  };
   text.walk({
     beginLine: (_bbox, wmode, [dx, dy]) => {
+      chars = [];
       turns = wmode
         ? -1
         : [0, 1, 2, 3].findIndex(turn => {
@@ -46,22 +46,40 @@ export function readLines(text: Mupdf.StructuredText, bounds: Mupdf.Rect): Line[
           });
     },
     onChar: (char, origin, font, size, quad, color) => {
-      const style = styleOf(font, size, color);
+      chars.push({char: LIGATURES[char] ?? char, origin, quad, style: styleOf(font, size, color)});
+    },
+    endLine: () => {
+      if (chars.length) use(chars, turns);
+    },
+  });
+}
+
+/** Pieces of text in one style. Table cells and labels on one line come apart. */
+export function readLines(text: Mupdf.StructuredText, bounds: Mupdf.Rect): Line[] {
+  const lines: Line[] = [];
+  readChars(text, bounds, (all, turns) => {
+    if (turns < 0) return;
+    let chars: Char[] = [];
+    const flush = () => {
+      lines.push(...toLine(chars, turns, turnMatrix(bounds, turns)));
+      chars = [];
+    };
+    for (const next of all) {
       const last = chars.at(-1);
       if (last) {
+        const {origin, style, char} = next;
         const gap = Math.hypot(origin[0] - last.quad[2], origin[1] - last.origin[1]);
         const same =
           style.bold === last.style.bold &&
           style.color === last.style.color &&
           Math.abs(style.size - last.style.size) < 0.1;
-        if (gap > size * 1.2 && turns === 0) flush();
+        if (gap > style.size * 1.2 && turns === 0) flush();
         else if (!same && char.trim()) flush();
       }
-      chars.push({char: LIGATURES[char] ?? char, origin, quad, style});
-    },
-    endLine: flush,
+      chars.push(next);
+    }
+    flush();
   });
-  flush();
   return lines;
 }
 
@@ -79,7 +97,7 @@ function toLine(chars: Char[], turns: number, matrix: Matrix): Line[] {
   const [x0, x1] = [xs.reduce((a, b) => Math.min(a, b)), xs.reduce((a, b) => Math.max(a, b))];
   const [y0, y1] = [ys.reduce((a, b) => Math.min(a, b)), ys.reduce((a, b) => Math.max(a, b))];
   // Chinese text often has its digits in another font; the family comes from the letters and digits.
-  const {style} = used.find(({char}) => /[\w]/.test(char)) ?? used[0];
+  const {font: _font, ...style} = (used.find(({char}) => /[\w]/.test(char)) ?? used[0]).style;
   const [x, baseline] = turn(...used[0].origin);
   return [
     {
@@ -100,6 +118,7 @@ function styleOf(font: Mupdf.Font, size: number, color: Mupdf.Color): Char['styl
   const serif = font.isSerif() || /times|roman|serif|song|simsun|georgia|garamond/i.test(name);
   const sans = /arial|helvetica|sans|hei|calibri|verdana|tahoma/i.test(name);
   return {
+    font: name.replace(/^[A-Z]{6}\+/, ''),
     size: Math.round(size * 100) / 100,
     color: `#${[r, g, b]
       .map(part =>

@@ -390,6 +390,41 @@
         </fieldset>
 
         <fieldset class="m-0 flex flex-col gap-2 border-0 p-0">
+          <legend class="mb-2 p-0 font-semibold text-slate-900">{{ t().compress }}</legend>
+          <select
+            #strength
+            class="field"
+            [attr.aria-label]="t().compress"
+            (change)="level.set($any(strength.value))"
+          >
+            <option value="normal" [selected]="level() === 'normal'">{{ t().levelNormal }}</option>
+            <option value="small" [selected]="level() === 'small'">{{ t().levelSmall }}</option>
+          </select>
+          <button type="button" class="btn" [disabled]="busy()" (click)="compress()">
+            {{ t().compressGo }}
+          </button>
+        </fieldset>
+
+        <fieldset class="m-0 flex flex-col gap-2 border-0 p-0">
+          <legend class="mb-2 p-0 font-semibold text-slate-900">{{ t().office }}</legend>
+          <div class="flex gap-2">
+            <button type="button" class="btn flex-1" [disabled]="busy()" (click)="toWord()">
+              {{ t().toWord }}
+            </button>
+            <button type="button" class="btn flex-1" [disabled]="busy()" (click)="toExcel()">
+              {{ t().toExcel }}
+            </button>
+          </div>
+          @if (scope().length > 1) {
+            <label class="flex cursor-pointer items-center gap-2">
+              <input type="checkbox" [checked]="oneSheet()" (change)="oneSheet.set(!oneSheet())" />
+              {{ t().oneSheet }}
+            </label>
+          }
+          <p class="m-0 text-xs text-slate-500">{{ t().officeNote }}</p>
+        </fieldset>
+
+        <fieldset class="m-0 flex flex-col gap-2 border-0 p-0">
           <legend class="mb-2 p-0 font-semibold text-slate-900">{{ t().convert }}</legend>
           <div class="flex gap-2">
             <select

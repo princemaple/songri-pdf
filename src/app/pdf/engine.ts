@@ -1,10 +1,13 @@
 import type * as Mupdf from 'mupdf';
 
+import {type Level, shrinkImages} from './compress';
+import {type PageContent, readContent} from './content';
 import {turnMatrix} from './geometry';
 import {readLines, isScan} from './lines';
 import {
   BASELINE,
   LINE_HEIGHT,
+  type Compressed,
   type Line,
   type Mark,
   type OutputFile,
@@ -106,6 +109,16 @@ export class Engine {
     return this.withPages(pages, doc => doc.saveToBuffer(SAVE_OPTIONS).asUint8Array().slice());
   }
 
+  /** The file with smaller pictures, and how large it was without. */
+  compress(pages: PageSpec[], level: Level): Compressed {
+    return this.withPages(pages, doc => {
+      const before = doc.saveToBuffer(SAVE_OPTIONS).getLength();
+      shrinkImages(this.mupdf, doc, level);
+      const options = 'garbage=deduplicate,compress,objstms=yes,encrypt=none';
+      return {before, data: doc.saveToBuffer(options).asUint8Array().slice()};
+    });
+  }
+
   raster(pages: PageSpec[], format: 'png' | 'jpg', dpi: number): OutputFile[] {
     const scale = dpi / 72;
     return this.eachPage(pages, (page, number) => {
@@ -128,6 +141,13 @@ export class Engine {
       text.destroy();
       return [result];
     }).join('\n\n');
+  }
+
+  /** Comments and form fields are part of it, as they are on paper. */
+  content(pages: PageSpec[]): PageContent[] {
+    return this.eachPage(pages, page => [
+      readContent(this.mupdf, page, image => this.imageToPng(image)),
+    ]);
   }
 
   /** The pictures placed on the pages, each once. */

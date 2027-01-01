@@ -1,3 +1,5 @@
+import type {Level} from './compress';
+
 export interface Box {
   x: number;
   y: number;
@@ -59,6 +61,11 @@ export interface PageSize {
   height: number;
 }
 
+export interface Compressed {
+  before: number;
+  data: Uint8Array;
+}
+
 export interface OutputFile {
   name: string;
   data: Uint8Array;
@@ -79,7 +86,9 @@ export type Request =
   | {type: 'pdf'; groups: PageSpec[][]}
   | {type: 'raster'; pages: PageSpec[]; format: 'png' | 'jpg'; dpi: number}
   | {type: 'text'; pages: PageSpec[]}
-  | {type: 'images'; pages: PageSpec[]};
+  | {type: 'images'; pages: PageSpec[]}
+  | {type: 'content'; pages: PageSpec[]}
+  | {type: 'compress'; pages: PageSpec[]; level: Level};
 
 /** Line height of text marks, and where the baseline sits in a line, both in font sizes. */
 export const LINE_HEIGHT = 1.2;

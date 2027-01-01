@@ -1,4 +1,6 @@
-import type {Line, OutputFile, PageSize, PageSpec, Removal, Request} from './model';
+import type {Level} from './compress';
+import type {PageContent} from './content';
+import type {Compressed, Line, OutputFile, PageSize, PageSpec, Removal, Request} from './model';
 
 interface Pending {
   resolve(value: unknown): void;
@@ -56,6 +58,14 @@ export class Client {
 
   images(pages: PageSpec[]): Promise<OutputFile[]> {
     return this.send({type: 'images', pages});
+  }
+
+  compress(pages: PageSpec[], level: Level): Promise<Compressed> {
+    return this.send({type: 'compress', pages, level});
+  }
+
+  content(pages: PageSpec[]): Promise<PageContent[]> {
+    return this.send({type: 'content', pages});
   }
 
   private send<T>(request: Request): Promise<T> {

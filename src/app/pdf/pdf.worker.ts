@@ -47,6 +47,12 @@ async function handle(
       return files(engine.raster(request.pages, request.format, request.dpi));
     case 'images':
       return files(engine.images(request.pages));
+    case 'compress': {
+      const result = engine.compress(request.pages, request.level);
+      return {result, transfer: [result.data.buffer as ArrayBuffer]};
+    }
+    case 'content':
+      return {result: engine.content(request.pages)};
     case 'text':
       return {result: engine.text(request.pages)};
   }

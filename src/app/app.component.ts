@@ -15,6 +15,8 @@ import {
 import {download, readPicture, textFile} from './files';
 import {type MarkChange, PageView, turned} from './page-view';
 import {Client} from './pdf/client';
+import type {Level} from './pdf/compress';
+import type {PageContent} from './pdf/content';
 import type {Box, Line, Mark, OutputFile, PageSize, PageSpec, TextStyle} from './pdf/model';
 import {STRINGS, readLanguage, saveLanguage} from './strings';
 
@@ -59,6 +61,8 @@ export class AppComponent {
   readonly splitEvery = signal(1);
   readonly format = signal<'png' | 'jpg'>('jpg');
   readonly dpi = signal(150);
+  readonly level = signal<Level>('normal');
+  readonly oneSheet = signal(false);
 
   readonly editing = signal<number | undefined>(undefined);
   readonly tool = signal<Tool>('select');
@@ -303,6 +307,43 @@ export class AppComponent {
     );
   }
 
+  compress() {
+    return this.work(async () => {
+      const pages = this.scope();
+      const {before, data} = await this.client.compress(pages, this.level());
+      if (data.length > before * 0.95) return this.say(this.t().compact(sizeText(before)));
+      await download('', [{name: `${this.baseName(pages)}-${this.t().compressed}.pdf`, data}]);
+      this.say(`${sizeText(before)} → ${sizeText(data.length)}`);
+    });
+  }
+
+  toWord() {
+    void this.toOffice('docx', async contents => {
+      const {toWord} = await import('./office/word');
+      return toWord(contents);
+    });
+  }
+
+  toExcel() {
+    void this.toOffice('xlsx', async contents => {
+      const {toExcel} = await import('./office/excel');
+      return toExcel(contents, {single: this.oneSheet(), nameOf: this.t().sheet});
+    });
+  }
+
+  private toOffice(type: string, write: (contents: PageContent[]) => Promise<Uint8Array>) {
+    return this.save(this.t().noText, async pages => {
+      const contents = await this.client.content(pages);
+      const scans = contents.filter(
+        ({runs, turned}) =>
+          !turned.length && !runs.some(run => run.chars.some(char => char.trim())),
+      ).length;
+      if (scans === contents.length) return [];
+      if (scans) this.say(this.t().someScans(scans));
+      return [{name: `${this.baseName(pages)}.${type}`, data: await write(contents)}];
+    });
+  }
+
   extractText() {
     void this.save(this.t().noText, async pages => {
       const text = (await this.client.text(pages)).trim();
@@ -528,5 +569,8 @@ export class AppComponent {
     }
   }
 }
+
+const sizeText = (bytes: number) =>
+  bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1)} MB`;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;

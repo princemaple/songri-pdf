@@ -8,6 +8,8 @@ const TYPES: Record<string, string> = {
   jpg: 'image/jpeg',
   txt: 'text/plain;charset=utf-8',
   zip: 'application/zip',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 };
 
 /** Downloads one file as it is, and several as a ZIP. */
