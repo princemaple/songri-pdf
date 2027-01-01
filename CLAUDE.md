@@ -1,6 +1,6 @@
 # songri-pdf
 
-Browser PDF tools (Angular, zoneless) built on MuPDF.js. Files are read locally; nothing is uploaded. Meant for `pdf.songri.com`.
+Browser PDF tools (Angular, zoneless) built on MuPDF.js. Files are read locally; nothing is uploaded. Served at `pdf.songri.com`.
 
 ## Commands
 
@@ -21,4 +21,4 @@ Use bun for everything: `bun run start`, `bun run build`, `bun test`, `bun run l
 - A cover must remove what is under it (`applyRedactions`), not only hide it. Dropped pages must leave nothing in the file. Both are tested.
 - Editing text removes the original with a thin redaction strip (`removeText`), so lines close above and below stay, and draws a text mark in its place. Fonts are MuPDF's built-in ones, stretched to the original width; the original fonts are usually subsets. Put text in with `[textContent]`: a space the formatter adds shows up under `whitespace-pre`.
 - A mark keeps the coordinates of the page as it was turned when the mark was made; `turnMatrix` converts.
-- The AGPL asks a public site to offer its source: set `SOURCE_URL` in `app.component.ts` before deploying publicly.
+- The AGPL asks a public site to offer its source: keep the repo public and `SOURCE_URL` in `app.component.ts` pointing at it, and push before deploying.

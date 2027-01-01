@@ -18,8 +18,8 @@ import {Client} from './pdf/client';
 import type {Box, Line, Mark, OutputFile, PageSize, PageSpec, TextStyle} from './pdf/model';
 import {STRINGS, readLanguage, saveLanguage} from './strings';
 
-/** Shown in the footer once the repository is public. The AGPL asks for it on a public site. */
-const SOURCE_URL = '';
+/** The AGPL asks a public site to offer its source. */
+const SOURCE_URL = 'https://github.com/princemaple/songri-pdf';
 
 interface Item extends PageSpec {
   id: number;
